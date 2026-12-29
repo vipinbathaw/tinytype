@@ -187,6 +187,7 @@ mod imp {
 mod imp {
     use super::Sound;
     use std::process::{Command, Stdio};
+    use std::time::Duration;
 
     pub fn accessibility_trusted() -> bool {
         true
