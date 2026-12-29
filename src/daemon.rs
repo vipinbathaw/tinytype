@@ -197,8 +197,12 @@ impl Daemon {
         }
         if self.cfg.languages.len() < 2 {
             let code = self.lang().code.clone();
-            self.indicator.notice(catalog::language_display(&code));
-            log("only one language is configured; language shortcut has nothing to cycle");
+            let display = catalog::language_display(&code);
+            self.indicator.notice(format!("Only {display} configured"));
+            log(&format!(
+                "only one language is configured ({display}); add another to `languages` in {} and restart the daemon",
+                self.paths.config_file.display()
+            ));
             return Ok(code);
         }
         let next = (self.lang_index + 1) % self.cfg.languages.len();
@@ -216,15 +220,22 @@ impl Daemon {
             .iter()
             .position(|l| l.code == target.code)
         else {
+            let configured = self
+                .cfg
+                .languages
+                .iter()
+                .map(|l| l.code.as_str())
+                .collect::<Vec<_>>();
+            let mut example = configured.clone();
+            example.push(target.code.as_str());
             bail!(
-                "language `{}` is not enabled in config; languages = [{}]",
+                "language `{}` is not enabled in config; languages = [{}]\n\
+                 add `{}` to `languages` in {} (for example `languages = {:?}`), then restart the daemon",
                 target.code,
-                self.cfg
-                    .languages
-                    .iter()
-                    .map(|l| l.code.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ")
+                configured.join(", "),
+                target.code,
+                self.paths.config_file.display(),
+                example
             );
         };
         self.switch_language(index)

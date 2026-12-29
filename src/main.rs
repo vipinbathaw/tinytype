@@ -234,6 +234,7 @@ fn cmd_models(paths: &Paths, command: ModelsCommand) -> Result<()> {
             }
             models::install_models(paths, &resolved, force)?;
             println!("models ready in {}", paths.models_dir.display());
+            print_model_activation_hint(paths, &resolved);
             Ok(())
         }
         ModelsCommand::List => {
@@ -285,9 +286,112 @@ fn cmd_models(paths: &Paths, command: ModelsCommand) -> Result<()> {
                     ),
                 }
             }
+            let configured_files: Vec<&str> =
+                resolved.languages.iter().map(|l| l.model.file).collect();
+            let extra: Vec<(&catalog::ModelInfo, u64)> = catalog::MODELS
+                .iter()
+                .filter(|m| !configured_files.contains(&m.file))
+                .filter_map(|m| models::installed_size(paths, m.file).map(|size| (m, size)))
+                .collect();
+            if !extra.is_empty() {
+                println!();
+                println!("Installed but not enabled in your config:");
+                for (model, size) in extra {
+                    println!(
+                        "[--] {:<28} {:.1} MB  add one of [{}] to `languages`, then restart the daemon",
+                        model.file,
+                        size as f64 / 1e6,
+                        model.langs.join(", ")
+                    );
+                }
+            }
             Ok(())
         }
     }
+}
+
+/// Tell the user how to actually use packages that `models install` just fetched.
+fn print_model_activation_hint(paths: &Paths, installed: &[ResolvedLang]) {
+    let Ok(configured) = load_resolved(paths) else {
+        return;
+    };
+    let configured_codes: Vec<&str> = configured
+        .languages
+        .iter()
+        .map(|l| l.code.as_str())
+        .collect();
+    let mut missing: Vec<&ResolvedLang> = Vec::new();
+    for lang in installed {
+        if !configured_codes.contains(&lang.code.as_str())
+            && !missing.iter().any(|m| m.code == lang.code)
+        {
+            missing.push(lang);
+        }
+    }
+
+    if missing.is_empty() {
+        let Some(first) = installed.first() else {
+            return;
+        };
+        let others: Vec<&str> = installed
+            .iter()
+            .map(|l| l.code.as_str())
+            .filter(|c| *c != first.code.as_str())
+            .collect();
+        print!("note: {} is already enabled in your config", first.code);
+        if !others.is_empty() {
+            print!(" (also: {})", others.join(", "));
+        }
+        println!(
+            "; run `tinytype language {}` or use the language shortcut to switch.",
+            first.code
+        );
+        return;
+    }
+
+    let missing_names = missing
+        .iter()
+        .map(|l| format!("{} ({})", l.code, l.model.name))
+        .collect::<Vec<_>>()
+        .join(", ");
+    println!();
+    println!(
+        "note: {missing_names} installed, but not enabled in your config (languages = [{}]).",
+        configured_codes.join(", ")
+    );
+    println!(
+        "Add it to `languages` in {}, for example:",
+        paths.config_file.display()
+    );
+    let mut example: Vec<String> = configured_codes.iter().map(|c| format!("{c:?}")).collect();
+    for lang in &missing {
+        let quoted = format!("{:?}", lang.code);
+        if !example.contains(&quoted) {
+            example.push(quoted);
+        }
+    }
+    println!("  languages = [{}]", example.join(", "));
+    if service::is_installed() {
+        println!("Then restart the service so the language shortcut picks it up:");
+        println!("  {}", service::restart_command());
+    } else {
+        println!(
+            "Then restart the daemon (`tinytype quit`, then start it again) so the language shortcut picks it up."
+        );
+    }
+    println!(
+        "After restarting, press the language shortcut or run `tinytype language {}` to switch.",
+        missing[0].code
+    );
+}
+
+/// Whether the running daemon reports working Accessibility permission.
+fn daemon_paste_ok(status: &str) -> Option<bool> {
+    status.lines().find_map(|line| {
+        line.trim()
+            .strip_prefix("paste:")
+            .map(|value| value.trim().eq_ignore_ascii_case("ok"))
+    })
 }
 
 fn cmd_config(paths: &Paths, command: ConfigCommand) -> Result<()> {
@@ -425,6 +529,9 @@ fn cmd_doctor(paths: &Paths, open: bool) -> Result<()> {
         }
     }
 
+    let daemon_status = ipc::send_request("status", &paths.socket_file).ok();
+    let daemon_paste = daemon_status.as_deref().and_then(daemon_paste_ok);
+
     println!();
     println!("Microphone & permissions");
     match audio::input_device_name() {
@@ -440,11 +547,16 @@ fn cmd_doctor(paths: &Paths, open: bool) -> Result<()> {
             }
         }
     }
-    if platform::accessibility_trusted() {
-        println!("[ok] paste permission (Accessibility)");
+    let process_trusted = platform::accessibility_trusted();
+    if process_trusted {
+        println!("[ok] Accessibility for this process (the terminal or app running doctor)");
+    } else if daemon_status.is_some() {
+        println!(
+            "[--] Accessibility for this process is not granted (the running daemon's permission is checked below)"
+        );
     } else {
         ok = false;
-        println!("[!!] paste permission (Accessibility) is missing");
+        println!("[!!] Accessibility for this process is missing");
         for line in platform::permission_help().lines() {
             println!("     {line}");
         }
@@ -455,13 +567,50 @@ fn cmd_doctor(paths: &Paths, open: bool) -> Result<()> {
 
     println!();
     println!("Daemon");
-    match ipc::send_request("status", &paths.socket_file) {
-        Ok(status) => {
+    match &daemon_status {
+        Some(status) => {
             for line in status.lines() {
                 println!("  {line}");
             }
+            match daemon_paste {
+                Some(true) => {}
+                Some(false) => {
+                    ok = false;
+                    println!();
+                    println!(
+                        "[!!] The running daemon cannot paste yet: its own Accessibility permission is missing."
+                    );
+                    if service::is_installed() {
+                        println!(
+                            "     macOS may still show tinytype enabled from an older install. Remove the tinytype"
+                        );
+                        println!(
+                            "     entry with − and re-add it, or reset it and restart the service for a fresh prompt:"
+                        );
+                        #[cfg(target_os = "macos")]
+                        println!("       tccutil reset Accessibility dhokla.tinytype.app");
+                        println!("       {}", service::restart_command());
+                        println!(
+                            "     Then enable tinytype in System Settings → Privacy & Security → Accessibility."
+                        );
+                    } else {
+                        println!(
+                            "     Grant Accessibility to the app that started the daemon (see above)."
+                        );
+                    }
+                    if open {
+                        platform::open_accessibility_settings();
+                    }
+                }
+                None => {
+                    ok = false;
+                    println!(
+                        "[!!] could not read the running daemon's paste permission; check `tinytype status`"
+                    );
+                }
+            }
         }
-        Err(_) => println!(
+        None => println!(
             "  not running (start with `tinytype daemon`, or install the service with `tinytype service install`)"
         ),
     }
@@ -557,5 +706,20 @@ fn cmd_service(paths: &Paths, command: ServiceCommand) -> Result<()> {
         }
         ServiceCommand::Uninstall => service::uninstall(paths),
         ServiceCommand::Status => service::status(paths),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::daemon_paste_ok;
+
+    #[test]
+    fn parses_daemon_paste_state() {
+        assert_eq!(daemon_paste_ok("state: idle\npaste: ok\n"), Some(true));
+        assert_eq!(
+            daemon_paste_ok("paste: MISSING (pasting will copy to clipboard only)\n"),
+            Some(false)
+        );
+        assert_eq!(daemon_paste_ok("state: idle\n"), None);
     }
 }

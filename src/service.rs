@@ -338,6 +338,14 @@ mod imp {
     pub fn logs_hint(paths: &Paths) -> String {
         format!("tail -f {}", paths.data_dir.join("tinytype.log").display())
     }
+
+    pub fn is_installed() -> bool {
+        plist_path().map(|p| p.exists()).unwrap_or(false)
+    }
+
+    pub fn restart_command() -> String {
+        format!("launchctl kickstart -k gui/{}/{MAC_LABEL}", uid())
+    }
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
@@ -445,6 +453,14 @@ mod imp {
     pub fn logs_hint(_paths: &Paths) -> String {
         "journalctl --user -u tinytype.service -f".into()
     }
+
+    pub fn is_installed() -> bool {
+        unit_path().map(|p| p.exists()).unwrap_or(false)
+    }
+
+    pub fn restart_command() -> String {
+        format!("systemctl --user restart {LINUX_UNIT}")
+    }
 }
 
 #[cfg(windows)]
@@ -469,6 +485,14 @@ mod imp {
     pub fn logs_hint(_paths: &Paths) -> String {
         "run `tinytype daemon` in a terminal to see logs".into()
     }
+
+    pub fn is_installed() -> bool {
+        false
+    }
+
+    pub fn restart_command() -> String {
+        "start the tinytype daemon again".into()
+    }
 }
 
-pub use imp::{install, logs_hint, status, uninstall};
+pub use imp::{install, is_installed, logs_hint, restart_command, status, uninstall};

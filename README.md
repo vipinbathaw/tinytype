@@ -51,7 +51,7 @@ Press **⌥Space**, speak, then press **⌥Space** again. The text is pasted int
 | Start / stop recording | `alt+space` (⌥Space) | `ctrl+alt+space` |
 | Cycle language | `alt+shift+space` (⌥⇧Space) | `ctrl+alt+shift+space` |
 
-With `tinytype service install`, macOS grants permissions to **tinytype** (`~/Applications/tinytype.app`, bundle ID `dhokla.tinytype.app`), not your terminal: enable tinytype in System Settings → Privacy & Security → Accessibility when prompted (`tinytype doctor --open` opens the pane), and allow Microphone on the first recording. If you run `tinytype daemon` from a terminal instead, grant Accessibility and Microphone to that terminal app. Without Accessibility, the transcript is copied to the clipboard instead of pasted. Stop the daemon with `tinytype quit`.
+With `tinytype service install`, macOS grants permissions to **tinytype** (`~/Applications/tinytype.app`, bundle ID `dhokla.tinytype.app`), not your terminal: enable tinytype in System Settings → Privacy & Security → Accessibility when prompted (`tinytype doctor --open` opens the pane), and allow Microphone on the first recording. If you run `tinytype daemon` from a terminal instead, grant Accessibility and Microphone to that terminal app. `tinytype doctor` reports the running daemon's actual permission state; if paste works from the terminal but not the service, see [Troubleshooting](docs/guide.md#troubleshooting). Without Accessibility, the transcript is copied to the clipboard instead of pasted. Stop the daemon with `tinytype quit`.
 
 ## Configuration
 
@@ -79,7 +79,7 @@ languages = ["en", "hi"]
 tinytype models install hi
 ```
 
-Then restart the daemon. Any tinyasr package works: `tinytype models list` shows all 95 codes, or see [Languages and models](docs/guide.md#languages-and-models).
+`models install` prints a reminder and the exact config snippet if the downloaded language isn't in `languages` yet, plus the restart command for your daemon/service. Then restart the daemon and press ⌥⇧Space or run `tinytype language hi`. Any tinyasr package works: `tinytype models list` shows all 95 codes, or see [Languages and models](docs/guide.md#languages-and-models).
 
 ## Common commands
 

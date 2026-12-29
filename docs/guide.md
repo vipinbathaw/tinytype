@@ -49,9 +49,16 @@ Open the panes with `tinytype doctor --open`.
 - **Accessibility:** System Settings → Privacy & Security → Accessibility.
   - With the service, enable **tinytype**. The daemon calls the macOS Accessibility prompt API on first start, which registers tinytype in the list and shows the “tinytype would like to control this computer” alert. If you missed the alert, click `+` in the list and choose `~/Applications/tinytype.app`. tinytype re-checks Accessibility at paste time, so no restart is needed after toggling.
   - With a foreground daemon, enable your terminal app instead.
-  - `tinytype doctor` checks the process that runs it (usually your terminal); `tinytype status` prints the running daemon's own view as `paste: ok` or `paste: MISSING`.
+  - `tinytype doctor` checks Accessibility for the process running it (usually your terminal) and, when the daemon is running, also checks the daemon's own `paste:` state. It fails with `[!!]` if the running daemon cannot paste, even when your terminal is trusted. `tinytype status` prints the daemon's view directly.
 - **Microphone:** the first recording triggers a prompt for the app running the daemon (tinytype with the service; your terminal otherwise). If you dismissed it, enable it under System Settings → Privacy & Security → Microphone.
-- **After updating a self-built binary:** Accessibility grants are tied to the code signature. Cargo builds are ad-hoc signed, so a rebuild changes the hash and macOS may keep an entry enabled that no longer applies. Toggle the app off and on again (terminal app, or `tinytype` after re-running `tinytype service install` to refresh `~/Applications/tinytype.app`). Prebuilt release updates may need the same toggle until releases are Developer ID signed.
+- **Stale entries after updating or reinstalling:** Accessibility grants are tied to the code signature. Cargo builds are ad-hoc signed, so a new build changes the hash; macOS can keep a `tinytype` row switched on that no longer matches the new `tinytype.app`. Real users can hit this after updating releases too. Toggling is often not enough — remove the `tinytype` row with `−` and re-add `~/Applications/tinytype.app`, or reset the permission and let the service prompt again:
+  ```sh
+  # ~/Applications/tinytype.app must exist (run service install first if needed)
+  tccutil reset Accessibility dhokla.tinytype.app
+  tccutil reset Microphone dhokla.tinytype.app
+  launchctl kickstart -k gui/$(id -u)/dhokla.tinytype.daemon
+  ```
+  Then enable **tinytype** in the prompt or System Settings. If you run from a terminal instead, just re-toggle that terminal app (its signature rarely changes). Developer ID-signed releases would avoid the reset on updates.
 
 Check everything at any time:
 
@@ -208,10 +215,9 @@ languages = ["en", "hi"]
 
 ```sh
 tinytype models install hi      # downloads hi-mr-ur.tzf; or just: tinytype models install
-tinytype quit && tinytype daemon
 ```
 
-Then press the language shortcut until the indicator/status shows हिन्दी (hi), or run `tinytype language hi`. Another example, Japanese:
+`models install` tells you when a freshly downloaded language is not in `languages` yet, shows the config line to add, and prints the right restart command (foreground daemon or service). Config changes are picked up on daemon restart: `tinytype quit` then start it again, or `launchctl kickstart -k gui/$(id -u)/dhokla.tinytype.daemon` for the service. Once the language is configured and the daemon restarted, press the language shortcut (or run `tinytype language hi`) to switch. With only one language configured, the shortcut shows a notice and the daemon log explains how to add another. Another example, Japanese:
 
 ```toml
 languages = ["en", "hi", "ja"]
@@ -316,9 +322,10 @@ Only one model is resident at a time: switching language drops the old `tinyasr:
 | `tinytype daemon is not running` | Start `tinytype daemon`, or `tinytype service status` / check the log. |
 | `could not register toggle shortcut ...` | Another app owns it; change `hotkey`/`language_hotkey` in the config and restart the daemon. |
 | Hotkey does nothing and the daemon log shows nothing | On macOS, make sure the daemon is the latest build; hotkeys are delivered through the Carbon event queue. |
-| Transcript is copied to the clipboard but not pasted | Grant Accessibility to the app running the daemon (`tinytype doctor --open`). With the service, enable **tinytype**; check `tinytype status` → `paste:` shows the daemon's own permission state. |
-| `tinytype doctor` says paste is ok, but dictation still copies to the clipboard | The daemon is running as a different app from your terminal (the service uses `tinytype.app`). Check `tinytype status` → `paste:` and enable **tinytype** in Accessibility. |
-| Paste stopped working after rebuilding tinytype | Ad-hoc code signatures change on rebuild. Toggle the app in Accessibility off/on; re-run `tinytype service install` to refresh `~/Applications/tinytype.app`. |
+| Transcript is copied to the clipboard but not pasted | Run `tinytype doctor --open`: it reports the running daemon's own `paste:` state. With the service, enable **tinytype** in Accessibility. |
+| `tinytype doctor` says the running daemon cannot paste, even though `tinytype` looks enabled in Accessibility | Stale entry after an update/reinstall. Remove the `tinytype` row with `−`, or run `tccutil reset Accessibility dhokla.tinytype.app` while `~/Applications/tinytype.app` exists, then `launchctl kickstart -k gui/$(id -u)/dhokla.tinytype.daemon` and enable **tinytype** in the new prompt. |
+| Paste stopped working after updating or reinstalling tinytype | Ad-hoc code signatures change between builds. Remove the stale `tinytype` entry and re-add/allow it (or reset with `tccutil reset Accessibility dhokla.tinytype.app` and restart the service). |
+| `tinytype models install hi` succeeded, but the language shortcut does nothing | The model is downloaded but `hi` is not in `languages` yet. Edit `~/.config/tinytype/config.toml` (e.g. `languages = ["en", "hi"]`) and restart the daemon; `models install` prints the exact config and restart command. With only one language configured the shortcut shows a notice instead of switching. |
 | `no speech detected` on every recording | Check the microphone permission and input device (`tinytype doctor`); set `TINYTYPE_DEBUG_AUDIO_DIR` to inspect what was captured. |
 | Wrong text pasted after a short pause | Increase `restore_clipboard_delay_ms` (for example to 500). |
 | Model missing error | `tinytype models install` (or `tinytype models install <code>`), then restart the daemon. |
