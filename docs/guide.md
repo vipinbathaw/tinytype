@@ -275,7 +275,7 @@ Only one model is resident at a time: switching language drops the old `tinyasr:
 | Platform | Status | HUD | Notes |
 | --- | --- | --- | --- |
 | macOS (Apple Silicon) | Runtime-tested | Yes | Reference platform. |
-| macOS (Intel) | Untested; release build provided | Yes (expected) | Built by the release workflow. |
+| macOS (Intel) | Untested; release build provided | Yes (expected) | Cross-compiled locally by `scripts/release.sh`. |
 | Linux (X11) | Untested; compile-checked in CI | No | Needs ALSA dev files to build. |
 | Windows | Untested; compile-checked in CI | No | Hotkeys, clipboard, IPC are implemented but unverified. |
 
@@ -339,8 +339,13 @@ cargo test -- --ignored    # also touches the real clipboard to verify snapshot/
 cargo build --release      # ~2.5 MB stripped binary in target/release/tinytype
 ```
 
-- CI (`.github/workflows/ci.yml`) runs fmt, clippy, tests and a release build on macOS, plus `cargo check` on Linux and Windows.
-- Releases (`.github/workflows/release.yml`) are built by pushing a `v*` tag: it cross-builds `aarch64-apple-darwin` and `x86_64-apple-darwin` tarballs and uploads them to the GitHub release, which `install.sh` downloads.
+- CI (`.github/workflows/ci.yml`) runs `cargo check` on Linux and Windows. macOS is tested and built locally to avoid slow/limited macOS runner queues.
+- Releases are built locally with `scripts/release.sh [version]`: the tag `v<version>` must exist and point at `HEAD`; the script cross-builds `aarch64-apple-darwin` and `x86_64-apple-darwin` tarballs into `dist/` and creates or updates the GitHub Release (generating notes on first creation) for `install.sh` to download.
+  ```sh
+  git tag -a v0.1.0 -m "tinytype v0.1.0"        # or: git tag -f -a ... to move it
+  git push origin v0.1.0                         # or: git push --force origin v0.1.0
+  scripts/release.sh
+  ```
 - HUD preview without Screen Recording permission: in a debug build, `TINYTYPE_DEBUG_HUD_PNG=/tmp/hud.png cargo run -- daemon` writes the HUD's own view to a PNG every time it redraws (`cargo run` debug binaries only; not in release).
 - `assets/AppIcon.icns` (generated from `assets/icon.png`) is embedded in the binary and written into `tinytype.app` by `service install`.
 - tinyasr is vendored under `vendor/tinyasr` (Rust source, `Cargo.toml`, `LICENSE`) at upstream commit `ded454fb883c967cbb970a866170ada4b7f85fc9`, so builds do not clone the upstream repository with its bundled models. Model files are fetched from the same pinned revision.

@@ -112,7 +112,7 @@ cargo clippy --all-targets -- -D warnings
 cargo build --release
 ```
 
-tinyasr is vendored under `vendor/tinyasr` at a pinned upstream commit. CI runs tests on macOS and compile checks on Linux and Windows; pushing a `v*` tag builds and publishes the macOS release tarballs that `install.sh` downloads. See [Development](docs/guide.md#development) for details.
+tinyasr is vendored under `vendor/tinyasr` at a pinned upstream commit. CI runs compile checks on Linux and Windows; macOS is tested locally and release tarballs are built locally and uploaded with `scripts/release.sh [version]` for `install.sh` to download. See [Development](docs/guide.md#development) for details.
 
 ## Privacy
 
