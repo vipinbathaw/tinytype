@@ -15,8 +15,8 @@ Press a shortcut, speak, press it again. A small floating waveform shows tinytyp
 | --- | --- |
 | macOS (Apple Silicon) | Runtime-tested |
 | macOS (Intel) | Release build provided; not runtime-tested |
-| Linux (X11) | Not runtime-tested; compile-checked in CI |
-| Windows | Not runtime-tested; compile-checked in CI |
+| Linux (X11) | Not runtime-tested; no prebuilt binary (build from source) |
+| Windows | Not runtime-tested; no prebuilt binary (build from source) |
 
 ## Install
 
@@ -101,7 +101,7 @@ The rest (`quit`, `config`, `transcribe`, env vars) is in the [full guide](docs/
 - [Full guide](docs/guide.md) — permissions, all commands, config reference, languages, architecture and caveats.
 - [Platform support](docs/guide.md#platform-support) — what is tested and what is best-effort.
 - [Troubleshooting](docs/guide.md#troubleshooting) — common symptoms and fixes.
-- [Development](docs/guide.md#development) — building, testing, CI and release process.
+- [Development](docs/guide.md#development) — building, testing and release process.
 
 ## Development
 
@@ -112,7 +112,7 @@ cargo clippy --all-targets -- -D warnings
 cargo build --release
 ```
 
-tinyasr is vendored under `vendor/tinyasr` at a pinned upstream commit. CI runs compile checks on Linux and Windows; macOS is tested locally and release tarballs are built locally and uploaded with `scripts/release.sh [version]` for `install.sh` to download. See [Development](docs/guide.md#development) for details.
+tinyasr is vendored under `vendor/tinyasr` at a pinned upstream commit. macOS is tested locally, and release tarballs are built locally and uploaded with `scripts/release.sh [version]` for `install.sh` to download. Windows and Linux are not packaged yet — build from source. See [Development](docs/guide.md#development) for details.
 
 ## Privacy
 
