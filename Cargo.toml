@@ -1,0 +1,75 @@
+[package]
+name = "tinytype"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Tiny, fast, local push-to-toggle dictation powered by tinyasr"
+license = "Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/vipinbathaw/tinytype"
+
+[[bin]]
+name = "tinytype"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+arboard = "3.7"
+clap = { version = "4.6", features = ["derive"] }
+cpal = "0.18"
+enigo = "0.6"
+flate2 = "1.2"
+global-hotkey = "0.11"
+hound = "3.5"
+serde = { version = "1", features = ["derive"] }
+tinyasr = { path = "vendor/tinyasr" }
+toml = "1.2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+    "std",
+    "NSApplication",
+    "NSAttributedString",
+    "NSBezierPath",
+    "NSBitmapImageRep",
+    "NSColor",
+    "NSFont",
+    "NSFontDescriptor",
+    "NSGraphics",
+    "NSGraphicsContext",
+    "NSImageRep",
+    "NSPanel",
+    "NSResponder",
+    "NSRunningApplication",
+    "NSScreen",
+    "NSStringDrawing",
+    "NSView",
+    "NSWindow",
+    "objc2-core-foundation",
+] }
+objc2-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "NSArray",
+    "NSAttributedString",
+    "NSDictionary",
+    "NSGeometry",
+    "NSObject",
+    "NSString",
+    "NSValue",
+] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = true

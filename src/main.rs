@@ -1,0 +1,561 @@
+mod audio;
+mod catalog;
+mod config;
+mod daemon;
+mod hotkeys;
+mod insert;
+mod ipc;
+mod models;
+mod overlay;
+mod paths;
+mod platform;
+mod service;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+use anyhow::{Context, Result, bail};
+use clap::{Parser, Subcommand};
+
+use crate::catalog::ResolvedLang;
+use crate::config::{Config, Resolved};
+use crate::paths::Paths;
+
+#[derive(Parser, Debug)]
+#[command(
+    name = "tinytype",
+    version,
+    about = "Tiny, local, push-to-toggle dictation powered by tinyasr",
+    long_about = "Tiny, local, push-to-toggle dictation powered by tinyasr.\n\nPress your shortcut once to record, press it again to stop. The finished recording is transcribed on-device (tinyasr full-context pass) and pasted into whichever app has focus. No audio leaves your machine."
+)]
+struct Cli {
+    /// Config file (default: ~/.config/tinytype/config.toml or $TINYTYPE_CONFIG)
+    #[arg(long, global = true, value_name = "PATH")]
+    config: Option<PathBuf>,
+
+    #[command(subcommand)]
+    command: Commands,
+}
+
+#[derive(Subcommand, Debug)]
+enum Commands {
+    /// Run the dictation daemon in the foreground
+    Daemon,
+    /// Start or stop recording via the running daemon
+    Toggle,
+    /// Discard an in-progress recording without transcribing
+    Cancel,
+    /// Show or switch the daemon language: `language`, `language next`, `language hi`
+    Language {
+        /// A language code from your config, "next", or "set <code>"
+        action: Vec<String>,
+    },
+    /// Show daemon state, language, shortcuts and model
+    Status,
+    /// Ask the daemon to quit cleanly
+    Quit,
+    /// Download models for your configured languages, then check the setup
+    Setup {
+        /// Re-download models even if they already exist
+        #[arg(long)]
+        force: bool,
+    },
+    /// Inspect, list and install tinyasr language packages
+    Models {
+        #[command(subcommand)]
+        command: ModelsCommand,
+    },
+    /// Show the config path, contents, or write a fresh default config
+    Config {
+        #[command(subcommand)]
+        command: ConfigCommand,
+    },
+    /// Check config, models, microphone and permissions
+    Doctor {
+        /// Open the relevant System Settings privacy panes (macOS)
+        #[arg(long)]
+        open: bool,
+    },
+    /// Transcribe a WAV file offline with the configured model (for testing)
+    Transcribe {
+        /// WAV file: 8/16/24/32-bit PCM or 32-bit float, any channels/rate
+        file: PathBuf,
+        /// Language code (defaults to the config's starting language)
+        #[arg(long)]
+        lang: Option<String>,
+        /// Override beam width (1 = greedy, 4 = default)
+        #[arg(long)]
+        beam: Option<usize>,
+    },
+    /// Install/remove a start-at-login agent (macOS LaunchAgent, Linux systemd --user)
+    Service {
+        #[command(subcommand)]
+        command: ServiceCommand,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum ModelsCommand {
+    /// Download model packages for LANG... (default: languages in your config)
+    Install {
+        langs: Vec<String>,
+        /// Re-download even if the files already exist
+        #[arg(long)]
+        force: bool,
+    },
+    /// List all supported language codes and their model packages
+    List,
+    /// Show which packages needed by your config are installed
+    Status,
+}
+
+#[derive(Subcommand, Debug)]
+enum ConfigCommand {
+    /// Print the config file path
+    Path,
+    /// Print the config file contents
+    Show,
+    /// Write a fresh default config
+    Init {
+        #[arg(long)]
+        force: bool,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum ServiceCommand {
+    /// Install and start the start-at-login service
+    Install,
+    /// Stop and remove the start-at-login service
+    Uninstall,
+    /// Show whether the start-at-login service is loaded
+    Status,
+}
+
+fn main() {
+    let cli = Cli::parse();
+    if let Err(e) = run(cli) {
+        eprintln!("error: {e:#}");
+        std::process::exit(1);
+    }
+}
+
+fn run(cli: Cli) -> Result<()> {
+    let paths = Paths::discover(cli.config.as_deref());
+
+    match cli.command {
+        Commands::Daemon => {
+            if ipc::send_request("status", &paths.socket_file).is_ok() {
+                bail!("tinytype daemon is already running (see `tinytype status`)");
+            }
+            let cfg = load_resolved(&paths)?;
+            daemon::run(cfg, paths)
+        }
+        Commands::Toggle => {
+            let out = ipc::send_request("toggle", &paths.socket_file)?;
+            if !out.is_empty() {
+                println!("{out}");
+            }
+            Ok(())
+        }
+        Commands::Cancel => {
+            let out = ipc::send_request("cancel", &paths.socket_file)?;
+            println!("{out}");
+            Ok(())
+        }
+        Commands::Language { action } => {
+            let words: Vec<&str> = action
+                .iter()
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+                .collect();
+            let request = match words.as_slice() {
+                [] | ["show"] => "language".to_string(),
+                ["next"] => "language next".to_string(),
+                ["set"] => bail!("usage: tinytype language [next | <code>]"),
+                ["set", code] | [code] => format!("language set {code}"),
+                _ => bail!("usage: tinytype language [next | <code>]"),
+            };
+            let out = ipc::send_request(&request, &paths.socket_file)?;
+            println!("{out}");
+            Ok(())
+        }
+        Commands::Status => {
+            let out = ipc::send_request("status", &paths.socket_file)?;
+            println!("{out}");
+            Ok(())
+        }
+        Commands::Quit => {
+            let out = ipc::send_request("quit", &paths.socket_file)?;
+            println!("{out}");
+            Ok(())
+        }
+        Commands::Setup { force } => cmd_setup(&paths, force),
+        Commands::Models { command } => cmd_models(&paths, command),
+        Commands::Config { command } => cmd_config(&paths, command),
+        Commands::Doctor { open } => cmd_doctor(&paths, open),
+        Commands::Transcribe { file, lang, beam } => {
+            cmd_transcribe(&paths, &file, lang.as_deref(), beam)
+        }
+        Commands::Service { command } => cmd_service(&paths, command),
+    }
+}
+
+fn load_resolved(paths: &Paths) -> Result<Resolved> {
+    let cfg = config::load_or_create(&paths.config_file)?;
+    cfg.resolve()
+}
+
+fn cmd_setup(paths: &Paths, force: bool) -> Result<()> {
+    let resolved = load_resolved(paths)?;
+    models::install_models(paths, &resolved.languages, force)?;
+    println!();
+    cmd_doctor(paths, false).or_else(|e| {
+        // Setup succeeded even if doctor found something to fix; report it without failing setup.
+        eprintln!("setup note: {e:#}");
+        Ok(())
+    })
+}
+
+fn cmd_models(paths: &Paths, command: ModelsCommand) -> Result<()> {
+    match command {
+        ModelsCommand::Install { langs, force } => {
+            let resolved: Vec<ResolvedLang> = if langs.is_empty() {
+                load_resolved(paths)?.languages
+            } else {
+                langs
+                    .iter()
+                    .map(|l| catalog::resolve_lang(l))
+                    .collect::<Result<Vec<_>>>()?
+            };
+            if resolved.is_empty() {
+                bail!("no languages given and none configured");
+            }
+            models::install_models(paths, &resolved, force)?;
+            println!("models ready in {}", paths.models_dir.display());
+            Ok(())
+        }
+        ModelsCommand::List => {
+            let total_langs: usize = catalog::MODELS.iter().map(|m| m.langs.len()).sum();
+            println!(
+                "Supported languages: {total_langs} in {} packages (tinyasr)\n",
+                catalog::MODELS.len()
+            );
+            println!("{:<30} {:>9}  LANGUAGE CODES", "PACKAGE", "DOWNLOAD");
+            for m in catalog::MODELS {
+                println!(
+                    "{:<30} {:>6.1} MB  {}",
+                    m.file,
+                    m.download_mb,
+                    m.langs.join(", ")
+                );
+            }
+            println!(
+                "\nPut codes in `languages = [\"en\", \"hi\"]` in your config, then run `tinytype models install`."
+            );
+            println!(
+                "Base aliases work for variants too: zh -> zh-Hans, no -> no-Bokmål, uz -> uz-Latn."
+            );
+            Ok(())
+        }
+        ModelsCommand::Status => {
+            let resolved = load_resolved(paths)?;
+            println!("models dir: {}", paths.models_dir.display());
+            let vad = models::installed_size(paths, models::VAD_FILE);
+            match vad {
+                Some(size) => println!("[ok] {:<28} {:.1} MB", models::VAD_FILE, size as f64 / 1e6),
+                None => println!("[!!] {:<28} missing", models::VAD_FILE),
+            }
+            let mut seen = std::collections::HashSet::new();
+            for lang in &resolved.languages {
+                if !seen.insert(lang.model.file) {
+                    continue;
+                }
+                match models::installed_size(paths, lang.model.file) {
+                    Some(size) => println!(
+                        "[ok] {:<28} {:.1} MB  ({})",
+                        lang.model.file,
+                        size as f64 / 1e6,
+                        lang.model.name
+                    ),
+                    None => println!(
+                        "[!!] {:<28} missing  ({})",
+                        lang.model.file, lang.model.name
+                    ),
+                }
+            }
+            Ok(())
+        }
+    }
+}
+
+fn cmd_config(paths: &Paths, command: ConfigCommand) -> Result<()> {
+    match command {
+        ConfigCommand::Path => {
+            println!("{}", paths.config_file.display());
+            Ok(())
+        }
+        ConfigCommand::Show => {
+            let _ = config::load_or_create(&paths.config_file)?;
+            let text = fs::read_to_string(&paths.config_file)
+                .with_context(|| format!("read {}", paths.config_file.display()))?;
+            print!("{text}");
+            Ok(())
+        }
+        ConfigCommand::Init { force } => {
+            if paths.config_file.exists() && !force {
+                bail!(
+                    "config already exists: {} (use `config init --force` to overwrite)",
+                    paths.config_file.display()
+                );
+            }
+            if let Some(parent) = paths.config_file.parent() {
+                fs::create_dir_all(parent)
+                    .with_context(|| format!("create {}", parent.display()))?;
+            }
+            fs::write(&paths.config_file, Config::default().to_toml())
+                .with_context(|| format!("write {}", paths.config_file.display()))?;
+            println!("wrote {}", paths.config_file.display());
+            Ok(())
+        }
+    }
+}
+
+fn cmd_doctor(paths: &Paths, open: bool) -> Result<()> {
+    let mut ok = true;
+    println!("tinytype doctor");
+    println!("  config: {}", paths.config_file.display());
+    println!("  data:   {}", paths.data_dir.display());
+    println!("  models: {}", paths.models_dir.display());
+
+    let cfg = match config::load_or_create(&paths.config_file) {
+        Ok(c) => c,
+        Err(e) => {
+            println!("[!!] config: {e:#}");
+            return Err(e);
+        }
+    };
+    let resolved = match cfg.resolve() {
+        Ok(r) => r,
+        Err(e) => {
+            println!("[!!] config: {e:#}");
+            return Err(e);
+        }
+    };
+
+    println!();
+    println!("Config");
+    println!(
+        "  languages: {}",
+        resolved
+            .languages
+            .iter()
+            .map(|l| l.code.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    println!(
+        "  starting language: {}",
+        catalog::language_display(&resolved.language.code)
+    );
+    println!(
+        "  toggle: {} ({})",
+        resolved.toggle.spec,
+        hotkeys::pretty(&resolved.toggle.spec)
+    );
+    match &resolved.cycle {
+        Some(c) => println!(
+            "  language shortcut: {} ({})",
+            c.spec,
+            hotkeys::pretty(&c.spec)
+        ),
+        None => println!("  language shortcut: disabled"),
+    }
+    println!(
+        "  beam: {}, threads: {}",
+        resolved.beam,
+        models::effective_threads(resolved.threads)
+    );
+
+    println!();
+    println!("Models");
+    let mut seen = std::collections::HashSet::new();
+    for lang in &resolved.languages {
+        if !seen.insert(lang.model.file) {
+            continue;
+        }
+        match models::installed_size(paths, lang.model.file) {
+            Some(size) => println!(
+                "[ok] {} ({:.1} MB) — {}",
+                lang.model.file,
+                size as f64 / 1e6,
+                lang.model.name
+            ),
+            None => {
+                ok = false;
+                println!(
+                    "[!!] {} is not installed — run: tinytype models install {}",
+                    lang.model.file, lang.code
+                );
+            }
+        }
+    }
+    match models::installed_size(paths, models::VAD_FILE) {
+        Some(size) => println!("[ok] {} ({:.1} MB)", models::VAD_FILE, size as f64 / 1e6),
+        None => {
+            ok = false;
+            println!(
+                "[!!] {} is not installed — run: tinytype models install",
+                models::VAD_FILE
+            );
+        }
+    }
+
+    if ok {
+        let threads = models::effective_threads(resolved.threads);
+        for (file, result) in models::probe_models(paths, &resolved.languages, threads) {
+            match result {
+                Ok(()) => println!("[ok] loaded {file} with {threads} thread(s)"),
+                Err(e) => {
+                    ok = false;
+                    println!("[!!] could not load {file}: {e:#}");
+                }
+            }
+        }
+    }
+
+    println!();
+    println!("Microphone & permissions");
+    match audio::input_device_name() {
+        Ok(name) => println!("[ok] input device: {name}"),
+        Err(e) => {
+            ok = false;
+            println!("[!!] input device: {e:#}");
+            println!(
+                "     On macOS allow microphone access in System Settings → Privacy & Security → Microphone."
+            );
+            if open {
+                platform::open_microphone_settings();
+            }
+        }
+    }
+    if platform::accessibility_trusted() {
+        println!("[ok] paste permission (Accessibility)");
+    } else {
+        ok = false;
+        println!("[!!] paste permission (Accessibility) is missing");
+        for line in platform::permission_help().lines() {
+            println!("     {line}");
+        }
+        if open {
+            platform::open_accessibility_settings();
+        }
+    }
+
+    println!();
+    println!("Daemon");
+    match ipc::send_request("status", &paths.socket_file) {
+        Ok(status) => {
+            for line in status.lines() {
+                println!("  {line}");
+            }
+        }
+        Err(_) => println!(
+            "  not running (start with `tinytype daemon`, or install the service with `tinytype service install`)"
+        ),
+    }
+
+    println!();
+    if ok {
+        println!("Everything tinytype needs is ready.");
+        Ok(())
+    } else {
+        bail!("doctor found issues to fix (see [!!] above)")
+    }
+}
+
+fn cmd_transcribe(
+    paths: &Paths,
+    file: &Path,
+    lang_override: Option<&str>,
+    beam_override: Option<usize>,
+) -> Result<()> {
+    let resolved = load_resolved(paths)?;
+    let lang = match lang_override {
+        // Any supported language is fine for offline testing, even one not in config.
+        Some(raw) => catalog::resolve_lang(raw)?,
+        None => resolved.language.clone(),
+    };
+    if !models::model_installed(paths, lang.model) {
+        bail!(
+            "model for `{}` is not installed ({})\nrun: tinytype models install {}",
+            lang.code,
+            lang.model.file,
+            lang.code
+        );
+    }
+    let beam = beam_override.unwrap_or(resolved.beam);
+    if beam == 0 || beam > 8 {
+        bail!("--beam must be between 1 and 8");
+    }
+
+    let (pcm, orig_rate, orig_channels) = models::read_wav_16k(file)?;
+    eprintln!(
+        "tinytype: WAV {} Hz, {} ch -> {:.2}s at 16 kHz mono",
+        orig_rate,
+        orig_channels,
+        pcm.len() as f32 / tinyasr::SAMPLE_RATE as f32
+    );
+
+    let threads = models::effective_threads(resolved.threads);
+    let started = Instant::now();
+    let loaded = models::LoadedModel::load(paths, &lang, threads)?;
+    let load_secs = started.elapsed().as_secs_f32();
+    let started = Instant::now();
+    let text = loaded.transcribe(&lang.code, beam, &pcm)?;
+    let decode_secs = started.elapsed().as_secs_f32();
+    eprintln!(
+        "tinytype: {} [{}], beam {}, {} thread(s): load {:.2}s, transcribe {:.2}s",
+        catalog::language_display(&lang.code),
+        lang.model.file,
+        beam,
+        loaded.threads,
+        load_secs,
+        decode_secs
+    );
+    if text.is_empty() {
+        eprintln!("tinytype: (no speech detected)");
+    } else {
+        println!("{text}");
+    }
+    Ok(())
+}
+
+fn cmd_service(paths: &Paths, command: ServiceCommand) -> Result<()> {
+    match command {
+        ServiceCommand::Install => {
+            let resolved = load_resolved(paths)?;
+            let missing: Vec<&ResolvedLang> = resolved
+                .languages
+                .iter()
+                .filter(|l| !models::model_installed(paths, l.model))
+                .collect();
+            if !missing.is_empty() {
+                bail!(
+                    "models for these configured languages are not installed: {}\nrun: tinytype models install",
+                    missing
+                        .iter()
+                        .map(|l| l.code.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                );
+            }
+            service::install(paths)?;
+            println!("  logs: {}", service::logs_hint(paths));
+            Ok(())
+        }
+        ServiceCommand::Uninstall => service::uninstall(paths),
+        ServiceCommand::Status => service::status(paths),
+    }
+}
