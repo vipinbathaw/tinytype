@@ -346,6 +346,20 @@ mod imp {
     pub fn restart_command() -> String {
         format!("launchctl kickstart -k gui/{}/{MAC_LABEL}", uid())
     }
+
+    pub fn restart() -> Result<()> {
+        let output = Command::new("launchctl")
+            .args(["kickstart", "-k", &format!("gui/{}/{MAC_LABEL}", uid())])
+            .output()
+            .context("run launchctl kickstart")?;
+        if !output.status.success() {
+            bail!(
+                "launchctl kickstart failed: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            );
+        }
+        Ok(())
+    }
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
@@ -461,6 +475,20 @@ mod imp {
     pub fn restart_command() -> String {
         format!("systemctl --user restart {LINUX_UNIT}")
     }
+
+    pub fn restart() -> Result<()> {
+        let out = Command::new("systemctl")
+            .args(["--user", "restart", LINUX_UNIT])
+            .output()
+            .context("run systemctl --user restart")?;
+        if !out.status.success() {
+            bail!(
+                "systemctl --user restart failed: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            );
+        }
+        Ok(())
+    }
 }
 
 #[cfg(windows)]
@@ -493,6 +521,10 @@ mod imp {
     pub fn restart_command() -> String {
         "start the tinytype daemon again".into()
     }
+
+    pub fn restart() -> Result<()> {
+        bail!("restarting the service is not implemented on Windows yet")
+    }
 }
 
-pub use imp::{install, is_installed, logs_hint, restart_command, status, uninstall};
+pub use imp::{install, is_installed, logs_hint, restart, restart_command, status, uninstall};

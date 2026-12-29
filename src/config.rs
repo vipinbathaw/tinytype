@@ -229,6 +229,96 @@ pub struct Resolved {
     pub max_recording_secs: u64,
 }
 
+/// Create a fresh default-style config whose `languages` list is exactly `codes`.
+pub fn create_with_languages(path: &Path, codes: &[String]) -> Result<()> {
+    let cfg = Config {
+        languages: codes.to_vec(),
+        ..Config::default()
+    };
+    cfg.resolve().context("validate new config")?;
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .with_context(|| format!("create config dir {}", parent.display()))?;
+    }
+    fs::write(path, cfg.to_toml()).with_context(|| format!("write {}", path.display()))?;
+    Ok(())
+}
+
+/// Append canonical language `codes` to the `languages` array in an existing
+/// config file, preserving comments and formatting. Returns the codes that were
+/// actually added (codes already enabled via any alias are skipped).
+pub fn add_languages(path: &Path, codes: &[String]) -> Result<Vec<String>> {
+    let text =
+        fs::read_to_string(path).with_context(|| format!("read config {}", path.display()))?;
+    let cfg = Config::from_toml(&text)?;
+    let mut doc = text
+        .parse::<toml_edit::DocumentMut>()
+        .context("invalid config TOML")?;
+
+    let existing_raw: Vec<String> = match doc.get("languages") {
+        Some(item) => {
+            let array = item
+                .as_array()
+                .context("config: `languages` must be an array")?;
+            array
+                .iter()
+                .map(|v| {
+                    v.as_str()
+                        .map(str::to_string)
+                        .context("config: `languages` entries must be strings")
+                })
+                .collect::<Result<Vec<_>>>()?
+        }
+        // Missing key falls back to the platform default (`["en"]`).
+        None => cfg.languages.clone(),
+    };
+
+    let mut enabled: Vec<String> = Vec::new();
+    for raw in &existing_raw {
+        let code = catalog::resolve_lang(raw)
+            .with_context(|| format!("config: languages entry `{raw}`"))?
+            .code;
+        if !enabled.contains(&code) {
+            enabled.push(code);
+        }
+    }
+
+    let mut added = Vec::new();
+    for raw in codes {
+        let code = catalog::resolve_lang(raw)?.code;
+        if !enabled.contains(&code) {
+            enabled.push(code.clone());
+            added.push(code);
+        }
+    }
+    if added.is_empty() {
+        return Ok(added);
+    }
+
+    if let Some(item) = doc.get_mut("languages") {
+        let array = item
+            .as_array_mut()
+            .context("config: `languages` must be an array")?;
+        for code in &added {
+            array.push(code.as_str());
+        }
+    } else {
+        let mut array = toml_edit::Array::new();
+        for raw in existing_raw.iter().chain(added.iter()) {
+            array.push(raw.as_str());
+        }
+        doc["languages"] = toml_edit::value(array);
+    }
+
+    let new_text = doc.to_string();
+    // Validate before replacing the file on disk.
+    Config::from_toml(&new_text)
+        .and_then(|c| c.resolve())
+        .context("updated config is invalid")?;
+    fs::write(path, new_text).with_context(|| format!("write {}", path.display()))?;
+    Ok(added)
+}
+
 /// Read the config, creating the default file (with comments) on first run.
 pub fn load_or_create(path: &Path) -> Result<Config> {
     if !path.exists() {
@@ -311,6 +401,49 @@ mod tests {
                 .resolve()
                 .is_err()
         );
+    }
+
+    #[test]
+    fn add_languages_preserves_comments_and_skips_aliases() {
+        let dir = std::env::temp_dir().join(format!("tinytype-config-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        fs::write(
+            &path,
+            "# my comment\nlanguages = [\"en\"] # inline comment\nindicator = false\n",
+        )
+        .unwrap();
+
+        assert_eq!(
+            add_languages(&path, &["hi".into(), "hi".into()]).unwrap(),
+            vec!["hi".to_string()]
+        );
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("# my comment"));
+        assert!(text.contains("# inline comment"));
+        assert_eq!(
+            Config::from_toml(&text)
+                .unwrap()
+                .resolve()
+                .unwrap()
+                .languages
+                .len(),
+            2
+        );
+        // Already enabled (including via an alias) -> nothing added.
+        assert!(add_languages(&path, &["hi".into()]).unwrap().is_empty());
+        assert!(
+            add_languages(&path, &["zh".into()])
+                .unwrap()
+                .contains(&"zh-Hans".into())
+        );
+        assert!(
+            add_languages(&path, &["zh-Hans".into()])
+                .unwrap()
+                .is_empty()
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

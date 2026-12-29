@@ -118,7 +118,7 @@ tinytype [--config PATH] <command>
 | `quit` | Ask the daemon to quit cleanly. |
 | `setup` | Create the default config if needed, download models for every configured language, then run `doctor`. |
 | `models list` | List all supported language codes, model packages and approximate download sizes. |
-| `models install [LANG...]` | Download models for the given languages (default: your configured languages). `--force` re-downloads. |
+| `models install [LANG...]` | Download models for the given languages (default: your configured languages). Explicit `LANG...` are added to `languages` in your config automatically and, when the service is running, the service is restarted. `--force` re-downloads. |
 | `models status` | Show which packages your config needs and whether they are installed. |
 | `config path` | Print the config file path. |
 | `config show` | Print the config file (creating the default file if missing). |
@@ -214,10 +214,10 @@ languages = ["en", "hi"]
 ```
 
 ```sh
-tinytype models install hi      # downloads hi-mr-ur.tzf; or just: tinytype models install
+tinytype models install hi      # downloads hi-mr-ur.tzf, enables hi in config, restarts the service
 ```
 
-`models install` tells you when a freshly downloaded language is not in `languages` yet, shows the config line to add, and prints the right restart command (foreground daemon or service). Config changes are picked up on daemon restart: `tinytype quit` then start it again, or `launchctl kickstart -k gui/$(id -u)/dhokla.tinytype.daemon` for the service. Once the language is configured and the daemon restarted, press the language shortcut (or run `tinytype language hi`) to switch. With only one language configured, the shortcut shows a notice and the daemon log explains how to add another. Another example, Japanese:
+Installing a language explicitly from the CLI is treated as opting in to use it: `tinytype models install hi` appends `hi` to `languages` in `~/.config/tinytype/config.toml` (comments and formatting are preserved) and, if the macOS LaunchAgent service is running, restarts it automatically so the language shortcut picks up the new list. If you are running a foreground `tinytype daemon`, it cannot be restarted from another terminal, so the command prints the one restart step. Running `tinytype models install` with no arguments only downloads models for languages already in your config; if a running service has an outdated language list (for example after you edited the config by hand), it restarts it too. After that, press the language shortcut (or run `tinytype language hi`) to switch. With only one language configured, the shortcut shows a notice and the daemon log explains how to add another. Another example, Japanese:
 
 ```toml
 languages = ["en", "hi", "ja"]
@@ -325,7 +325,7 @@ Only one model is resident at a time: switching language drops the old `tinyasr:
 | Transcript is copied to the clipboard but not pasted | Run `tinytype doctor --open`: it reports the running daemon's own `paste:` state. With the service, enable **tinytype** in Accessibility. |
 | `tinytype doctor` says the running daemon cannot paste, even though `tinytype` looks enabled in Accessibility | Stale entry after an update/reinstall. Remove the `tinytype` row with `−`, or run `tccutil reset Accessibility dhokla.tinytype.app` while `~/Applications/tinytype.app` exists, then `launchctl kickstart -k gui/$(id -u)/dhokla.tinytype.daemon` and enable **tinytype** in the new prompt. |
 | Paste stopped working after updating or reinstalling tinytype | Ad-hoc code signatures change between builds. Remove the stale `tinytype` entry and re-add/allow it (or reset with `tccutil reset Accessibility dhokla.tinytype.app` and restart the service). |
-| `tinytype models install hi` succeeded, but the language shortcut does nothing | The model is downloaded but `hi` is not in `languages` yet. Edit `~/.config/tinytype/config.toml` (e.g. `languages = ["en", "hi"]`) and restart the daemon; `models install` prints the exact config and restart command. With only one language configured the shortcut shows a notice instead of switching. |
+| `tinytype models install hi` succeeded, but the language shortcut does nothing | On v0.1.2+ `models install hi` enables `hi` and restarts the service automatically. If you run a foreground daemon, restart it as instructed (`tinytype quit`, then `tinytype daemon`). With only one language configured the shortcut shows a notice instead of switching; check `tinytype status` → `languages:`. |
 | `no speech detected` on every recording | Check the microphone permission and input device (`tinytype doctor`); set `TINYTYPE_DEBUG_AUDIO_DIR` to inspect what was captured. |
 | Wrong text pasted after a short pause | Increase `restore_clipboard_delay_ms` (for example to 500). |
 | Model missing error | `tinytype models install` (or `tinytype models install <code>`), then restart the daemon. |
@@ -365,4 +365,4 @@ Audio is captured, resampled, and transcribed entirely in-process on your machin
 
 - [tinyasr](https://github.com/dkaraush/tinyasr) by dkaraush — speech recognition library and quantized models, Apache License 2.0. Vendored source retains its `LICENSE`; model files are downloaded from the same project.
 - tinytype itself is licensed under the Apache License 2.0 (see `LICENSE`).
-- Built with `cpal`, `global-hotkey`, `enigo`, `arboard`, `hound`, `clap`, `serde`, `toml`, `flate2`, `anyhow`, `objc2`/AppKit (macOS HUD), and `windows-sys`.
+- Built with `cpal`, `global-hotkey`, `enigo`, `arboard`, `hound`, `clap`, `serde`, `toml`/`toml_edit`, `flate2`, `anyhow`, `objc2`/AppKit (macOS HUD), and `windows-sys`.

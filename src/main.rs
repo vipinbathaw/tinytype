@@ -13,7 +13,7 @@ mod service;
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
@@ -221,20 +221,41 @@ fn cmd_setup(paths: &Paths, force: bool) -> Result<()> {
 fn cmd_models(paths: &Paths, command: ModelsCommand) -> Result<()> {
     match command {
         ModelsCommand::Install { langs, force } => {
-            let resolved: Vec<ResolvedLang> = if langs.is_empty() {
-                load_resolved(paths)?.languages
-            } else {
+            let explicit = !langs.is_empty();
+            let resolved: Vec<ResolvedLang> = if explicit {
                 langs
                     .iter()
                     .map(|l| catalog::resolve_lang(l))
                     .collect::<Result<Vec<_>>>()?
+            } else {
+                load_resolved(paths)?.languages
             };
             if resolved.is_empty() {
                 bail!("no languages given and none configured");
             }
+            let mut codes: Vec<String> = Vec::new();
+            for lang in &resolved {
+                if !codes.contains(&lang.code) {
+                    codes.push(lang.code.clone());
+                }
+            }
+            let config_existed = paths.config_file.exists();
             models::install_models(paths, &resolved, force)?;
             println!("models ready in {}", paths.models_dir.display());
-            print_model_activation_hint(paths, &resolved);
+
+            // Installing a language by name from the CLI is an opt-in to use it:
+            // enable it in the config automatically.
+            let added = if explicit {
+                if config_existed {
+                    config::add_languages(&paths.config_file, &codes)?
+                } else {
+                    config::create_with_languages(&paths.config_file, &codes)?;
+                    codes.clone()
+                }
+            } else {
+                Vec::new()
+            };
+            finish_model_install(paths, &codes, &added, explicit)?;
             Ok(())
         }
         ModelsCommand::List => {
@@ -310,79 +331,146 @@ fn cmd_models(paths: &Paths, command: ModelsCommand) -> Result<()> {
     }
 }
 
-/// Tell the user how to actually use packages that `models install` just fetched.
-fn print_model_activation_hint(paths: &Paths, installed: &[ResolvedLang]) {
-    let Ok(configured) = load_resolved(paths) else {
-        return;
-    };
-    let configured_codes: Vec<&str> = configured
+/// Update the running daemon after `models install` changed config/models.
+fn finish_model_install(
+    paths: &Paths,
+    installed_codes: &[String],
+    added: &[String],
+    explicit: bool,
+) -> Result<()> {
+    if !added.is_empty() {
+        println!(
+            "enabled {} in {}",
+            added
+                .iter()
+                .map(|c| format!("`{c}`"))
+                .collect::<Vec<_>>()
+                .join(", "),
+            paths.config_file.display()
+        );
+    }
+
+    let resolved = load_resolved(paths)?;
+    let configured: Vec<String> = resolved.languages.iter().map(|l| l.code.clone()).collect();
+    let missing_models: Vec<&str> = resolved
         .languages
         .iter()
+        .filter(|l| !models::model_installed(paths, l.model))
         .map(|l| l.code.as_str())
         .collect();
-    let mut missing: Vec<&ResolvedLang> = Vec::new();
-    for lang in installed {
-        if !configured_codes.contains(&lang.code.as_str())
-            && !missing.iter().any(|m| m.code == lang.code)
-        {
-            missing.push(lang);
-        }
+    if !missing_models.is_empty() {
+        println!(
+            "warning: models missing for configured languages: {} (run `tinytype models install`)",
+            missing_models.join(", ")
+        );
     }
 
-    if missing.is_empty() {
-        let Some(first) = installed.first() else {
-            return;
+    let target = added
+        .first()
+        .or_else(|| {
+            if explicit {
+                installed_codes.first()
+            } else {
+                None
+            }
+        })
+        .cloned();
+    let switch_hint = match &target {
+        Some(code) => {
+            format!("press the language shortcut or run `tinytype language {code}` to switch")
+        }
+        None => "press the language shortcut to switch languages".to_string(),
+    };
+
+    if !explicit && added.is_empty() {
+        // No explicit opt-in: only touch the daemon if its config is stale.
+        let Some(status) = ipc::send_request("status", &paths.socket_file).ok() else {
+            return Ok(());
         };
-        let others: Vec<&str> = installed
-            .iter()
-            .map(|l| l.code.as_str())
-            .filter(|c| *c != first.code.as_str())
-            .collect();
-        print!("note: {} is already enabled in your config", first.code);
-        if !others.is_empty() {
-            print!(" (also: {})", others.join(", "));
+        if daemon_languages(&status).as_deref() == Some(configured.as_slice()) {
+            return Ok(());
         }
-        println!(
-            "; run `tinytype language {}` or use the language shortcut to switch.",
-            first.code
-        );
-        return;
     }
 
-    let missing_names = missing
-        .iter()
-        .map(|l| format!("{} ({})", l.code, l.model.name))
-        .collect::<Vec<_>>()
-        .join(", ");
-    println!();
-    println!(
-        "note: {missing_names} installed, but not enabled in your config (languages = [{}]).",
-        configured_codes.join(", ")
-    );
-    println!(
-        "Add it to `languages` in {}, for example:",
-        paths.config_file.display()
-    );
-    let mut example: Vec<String> = configured_codes.iter().map(|c| format!("{c:?}")).collect();
-    for lang in &missing {
-        let quoted = format!("{:?}", lang.code);
-        if !example.contains(&quoted) {
-            example.push(quoted);
+    let Some(status) = ipc::send_request("status", &paths.socket_file).ok() else {
+        if service::is_installed() {
+            println!(
+                "Start the service so the new language is picked up: {}",
+                service::restart_command()
+            );
+        } else {
+            println!(
+                "Start the daemon (`tinytype daemon` or `tinytype service install`), then {switch_hint}."
+            );
         }
+        return Ok(());
+    };
+
+    if daemon_languages(&status).as_deref() == Some(configured.as_slice()) {
+        if !added.is_empty() {
+            println!(
+                "config updated; the running daemon already has languages: {}",
+                configured.join(", ")
+            );
+        }
+        println!("Switch with the language shortcut.");
+        if let Some(code) = &target {
+            println!("Or run `tinytype language {code}`.");
+        }
+        return Ok(());
     }
-    println!("  languages = [{}]", example.join(", "));
+
     if service::is_installed() {
-        println!("Then restart the service so the language shortcut picks it up:");
-        println!("  {}", service::restart_command());
+        println!("restarting the service to apply the new language list…");
+        match service::restart().and_then(|()| {
+            wait_for_daemon_languages(&paths.socket_file, &configured, Duration::from_secs(8))
+        }) {
+            Ok(()) => println!(
+                "service restarted with languages: {} — {switch_hint}.",
+                configured.join(", ")
+            ),
+            Err(e) => {
+                println!("warning: could not verify the restarted service: {e:#}");
+                println!("restart it manually with: {}", service::restart_command());
+            }
+        }
     } else {
+        println!("config updated, but the foreground daemon still has the old language list.");
         println!(
-            "Then restart the daemon (`tinytype quit`, then start it again) so the language shortcut picks it up."
+            "Restart it (`tinytype quit`, then run `tinytype daemon` again), then {switch_hint}."
         );
     }
-    println!(
-        "After restarting, press the language shortcut or run `tinytype language {}` to switch.",
-        missing[0].code
-    );
+    Ok(())
+}
+
+/// Parse the `languages: en, hi` line from `tinytype status` output.
+fn daemon_languages(status: &str) -> Option<Vec<String>> {
+    status.lines().find_map(|line| {
+        line.trim().strip_prefix("languages:").map(|rest| {
+            rest.split(',')
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
+    })
+}
+
+fn wait_for_daemon_languages(socket: &Path, expected: &[String], timeout: Duration) -> Result<()> {
+    let start = Instant::now();
+    loop {
+        if let Ok(status) = ipc::send_request("status", socket) {
+            if daemon_languages(&status).as_deref() == Some(expected) {
+                return Ok(());
+            }
+        }
+        if start.elapsed() >= timeout {
+            bail!(
+                "timed out waiting for the daemon to restart with languages: {}",
+                expected.join(", ")
+            );
+        }
+        std::thread::sleep(Duration::from_millis(120));
+    }
 }
 
 /// Whether the running daemon reports working Accessibility permission.
@@ -711,7 +799,7 @@ fn cmd_service(paths: &Paths, command: ServiceCommand) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::daemon_paste_ok;
+    use super::{daemon_languages, daemon_paste_ok};
 
     #[test]
     fn parses_daemon_paste_state() {
@@ -721,5 +809,14 @@ mod tests {
             Some(false)
         );
         assert_eq!(daemon_paste_ok("state: idle\n"), None);
+    }
+
+    #[test]
+    fn parses_daemon_languages() {
+        assert_eq!(
+            daemon_languages("state: idle\nlanguages: en, hi\n"),
+            Some(vec!["en".to_string(), "hi".to_string()])
+        );
+        assert_eq!(daemon_languages("state: idle\n"), None);
     }
 }

@@ -79,7 +79,7 @@ languages = ["en", "hi"]
 tinytype models install hi
 ```
 
-`models install` prints a reminder and the exact config snippet if the downloaded language isn't in `languages` yet, plus the restart command for your daemon/service. Then restart the daemon and press ⌥⇧Space or run `tinytype language hi`. Any tinyasr package works: `tinytype models list` shows all 95 codes, or see [Languages and models](docs/guide.md#languages-and-models).
+`tinytype models install hi` downloads the package, adds `hi` to `languages` in your config automatically (preserving comments), and restarts the running service so the shortcut picks it up. Foreground daemons print a one-line restart instruction instead. Then press ⌥⇧Space or run `tinytype language hi`. Any tinyasr package works: `tinytype models list` shows all 95 codes, or see [Languages and models](docs/guide.md#languages-and-models).
 
 ## Common commands
 
@@ -122,4 +122,4 @@ Audio is captured and transcribed entirely in-process on your machine. The only 
 
 - [tinyasr](https://github.com/dkaraush/tinyasr) by dkaraush — speech recognition library and quantized models, Apache License 2.0. Vendored source retains its `LICENSE`; model files are downloaded from the same project.
 - tinytype is licensed under the Apache License 2.0 (see [`LICENSE`](LICENSE)).
-- Built with `cpal`, `global-hotkey`, `enigo`, `arboard`, `hound`, `clap`, `serde`, `toml`, `flate2`, `anyhow`, `objc2`/AppKit (macOS HUD), and `windows-sys`.
+- Built with `cpal`, `global-hotkey`, `enigo`, `arboard`, `hound`, `clap`, `serde`, `toml`/`toml_edit`, `flate2`, `anyhow`, `objc2`/AppKit (macOS HUD), and `windows-sys`.
