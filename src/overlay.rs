@@ -123,18 +123,6 @@ impl Indicator {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn short_label_uses_primary_subtag() {
-        assert_eq!(Indicator::short_label("en"), "EN");
-        assert_eq!(Indicator::short_label("zh-Hans"), "ZH");
-        assert_eq!(Indicator::short_label("sr_latn"), "SR");
-    }
-}
-
 #[cfg(target_os = "macos")]
 pub use hud::Hud;
 
@@ -518,5 +506,17 @@ mod hud {
             let path = NSString::from_str(&path.to_string_lossy());
             let _ = data.writeToFile_atomically(&path, true);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn short_label_uses_primary_subtag() {
+        assert_eq!(Indicator::short_label("en"), "EN");
+        assert_eq!(Indicator::short_label("zh-Hans"), "ZH");
+        assert_eq!(Indicator::short_label("sr_latn"), "SR");
     }
 }
