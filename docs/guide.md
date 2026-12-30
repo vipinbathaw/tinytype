@@ -263,7 +263,7 @@ Only one model is resident at a time: switching language drops the old `tinyasr:
 
 ## Limitations and caveats
 
-- **Platforms.** Only macOS has been runtime-tested. Windows and Linux have not been run by the maintainer yet, have no prebuilt binaries, and are not covered by CI for now; build from source and expect rough edges.
+- **Platforms.** macOS has been runtime-tested on both Apple Silicon and Intel. Windows and Linux compile and pass unit tests in CI, but have not been run by the maintainer yet and have no prebuilt binaries; build from source and expect rough edges.
 - **HUD is macOS-only.** Windows and Linux currently have no visual indicator (sounds, `tinytype status` and logs only). `indicator = true` is accepted on all platforms; the setting simply has no effect off macOS for now.
 - **No menu bar app, tray icon or settings UI.** Everything is configured in `config.toml` or via the CLI. The HUD is the only on-screen UI.
 - **Explicit language only.** There is no auto-detect in this version. tinyasr's language-ID model (tinylid) is not downloaded; auto-detect can be added later.
@@ -281,13 +281,13 @@ Only one model is resident at a time: switching language drops the old `tinyasr:
 | Platform | Status | HUD | Notes |
 | --- | --- | --- | --- |
 | macOS (Apple Silicon) | Runtime-tested | Yes | Reference platform. |
-| macOS (Intel) | Untested; release build provided | Yes (expected) | Cross-compiled locally by `scripts/release.sh`. |
+| macOS (Intel) | Runtime-tested | Yes | Tested on an Intel MacBook; cross-compiled locally by `scripts/release.sh`. |
 | Linux (X11) | Untested; build from source | No | Needs ALSA dev files to build. |
 | Windows | Untested; build from source | No | Hotkeys, clipboard, IPC are implemented but unverified. |
 
 ### macOS
 
-- Runtime-tested on macOS 26.7.1 (Apple Silicon).
+- Runtime-tested on macOS 26.7.1 (Apple Silicon) and on an Intel MacBook.
 - Accessibility is required for synthetic Cmd+V; without it, text goes to the clipboard only.
 - The HUD is a borderless, non-activating `NSPanel` at status-window level, joins all spaces (including full-screen apps), ignores mouse events and never steals focus. It is drawn with AppKit from the main thread's event loop.
 - `service install` builds and ad-hoc signs `~/Applications/tinytype.app` (bundle ID `dhokla.tinytype.app`), writes `~/Library/LaunchAgents/dhokla.tinytype.daemon.plist`, and loads it with `launchctl bootstrap gui/<uid>`. The agent runs the bundle executable with `--config <your config> daemon`, restarts on failure, and appends to `~/.local/share/tinytype/tinytype.log`. It replaces the old `dev.tinytype.daemon` agent if present. Because launchd starts the bundle directly, macOS shows and stores permission entries as **tinytype** (not your terminal); the daemon asks macOS to show its Accessibility prompt at startup when untrusted. The first recording triggers the Microphone prompt with the bundle's usage description.
@@ -296,7 +296,7 @@ Only one model is resident at a time: switching language drops the old `tinyasr:
 
 ### Linux (X11, untested)
 
-- Not runtime-tested yet and not covered by CI. Build from source (instructions above); runtime behavior is unverified.
+- Compile-checked and unit-tested in CI, but not runtime-tested yet. Build from source (instructions above); runtime behavior is unverified.
 - Building needs ALSA development files for `cpal` (for example `libasound2-dev` and `pkg-config` on Debian/Ubuntu, `alsa-lib-devel` on Fedora) and a C compiler.
 - Config/data follow XDG: `~/.config/tinytype/config.toml`, `~/.local/share/tinytype`, and the socket lives in `$XDG_RUNTIME_DIR/tinytype.sock` if set (otherwise in the data directory).
 - Global hotkeys and pasting target X11 (or XWayland under a Wayland session). `enigo` is built with its pure-Rust X11 backend.
@@ -305,7 +305,7 @@ Only one model is resident at a time: switching language drops the old `tinyasr:
 
 ### Windows (untested)
 
-- Not runtime-tested yet and not covered by CI. Build from source; runtime behavior is unverified.
+- Compile-checked and unit-tested in CI, but not runtime-tested yet. Build from source; runtime behavior is unverified.
 - Global hotkeys use Win32 `RegisterHotKey` with a message pump on the main thread; defaults are `ctrl+alt+space` and `ctrl+alt+shift+space`.
 - Config lives in `%APPDATA%\tinytype\config.toml`; data and models in `%LOCALAPPDATA%\tinytype`.
 - The control channel uses TCP on `127.0.0.1:47823` (loopback only).
@@ -346,7 +346,7 @@ cargo test -- --ignored    # also touches the real clipboard to verify snapshot/
 cargo build --release      # ~2.5 MB stripped binary in target/release/tinytype
 ```
 
-- GitHub Actions is intentionally not used for now: macOS is tested and built locally, and Linux/Windows will get CI again once they have been tested properly.
+- GitHub Actions (`.github/workflows/ci.yml`) runs formatting, clippy and unit tests on Linux and Windows for pushes to `main` and pull requests. It does not build release artifacts, and it cannot exercise hotkeys, audio, clipboard or paste on headless runners. macOS is tested and built locally. Windows and Linux release binaries will only be added once they have been runtime-tested.
 - Releases are built locally with `scripts/release.sh [version]`: the tag `v<version>` must exist and point at `HEAD`; the script cross-builds `aarch64-apple-darwin` and `x86_64-apple-darwin` tarballs into `dist/` and creates or updates the GitHub Release (generating notes on first creation) for `install.sh` to download.
   ```sh
   git tag -a v0.1.0 -m "tinytype v0.1.0"        # or: git tag -f -a ... to move it

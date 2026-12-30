@@ -9,14 +9,14 @@ Press a shortcut, speak, press it again. A small floating waveform shows tinytyp
 - **Private:** local-only; the only network access is the one-time `curl` download of model files from the pinned tinyasr revision.
 - **Extensible:** explicit-language mode for any tinyasr language (95 codes in 37 packages). English is the default; add others in config.
 
-**Status:** runtime-tested on **macOS (Apple Silicon)**. **Windows and Linux/X11 are untested best-effort ports** for now. See [Platform support](docs/guide.md#platform-support).
+**Status:** runtime-tested on **macOS (Apple Silicon and Intel)**. **Windows and Linux/X11** compile and pass unit tests in CI, but are not runtime-tested yet and have no prebuilt binaries (build from source). See [Platform support](docs/guide.md#platform-support).
 
 | Platform | Status |
 | --- | --- |
 | macOS (Apple Silicon) | Runtime-tested |
-| macOS (Intel) | Release build provided; not runtime-tested |
-| Linux (X11) | Not runtime-tested; no prebuilt binary (build from source) |
-| Windows | Not runtime-tested; no prebuilt binary (build from source) |
+| macOS (Intel) | Runtime-tested |
+| Linux (X11) | Compiles and unit-tested in CI; not runtime-tested; no prebuilt binary (build from source) |
+| Windows | Compiles and unit-tested in CI; not runtime-tested; no prebuilt binary (build from source) |
 
 ## Install
 
