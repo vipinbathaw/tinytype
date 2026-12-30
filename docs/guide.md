@@ -244,7 +244,7 @@ Details:
 3. **Full-context pass.** tinyasr runs its VAD and decoder over the complete recording, then a higher-accuracy full-context second pass with the configured beam width. Words are joined exactly like the upstream web demo. The daemon stays idle and quiet until you stop.
 4. **Paste once.** The transcript is placed on the clipboard and Cmd+V (macOS) / Ctrl+V (Windows, Linux) is sent to the focused app via `enigo`. After `restore_clipboard_delay_ms`, the previous clipboard is restored **only if the clipboard still contains the transcript**.
 
-Measured on the development machine (Apple M1, 4 performance cores): 6.1 s English → 0.09 s decode; 7.6 s Hindi → 0.12 s decode; 6.7 s end-to-end microphone recording → 0.11 s decode; model load ~0.12–0.16 s; release binary ~2.5 MB.
+Measured on the development machine (Apple M1, 4 performance cores): 6.1 s English → 0.09 s decode; 7.6 s Hindi → 0.12 s decode; 6.7 s end-to-end microphone recording → 0.11 s decode; model load ~0.12–0.16 s; release binary ~2.5 MB. Memory (release daemon after model load, `footprint`): ~69 MB physical footprint, ~95 MB peak across transcription and language switches — this varies by language package and platform.
 
 ### Architecture
 

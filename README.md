@@ -5,7 +5,7 @@ Tiny, fast, local push-to-toggle dictation for your desktop, written in Rust and
 Press a shortcut, speak, press it again. A small floating waveform shows tinytype is listening; when you stop, the finished recording is transcribed on-device with tinyasr's higher-accuracy full-context pass and pasted into whichever app has focus. No audio leaves your machine. No account, no cloud, no telemetry.
 
 - **Rust-fast:** a single ~2.5 MB native binary, ~0.1 s to transcribe 6–7 s of speech on an Apple M1, ~0.1–0.2 s to load a model.
-- **Small and light:** only one language model is loaded at a time (~120 MB working set), ~38–43 MB per language package on disk.
+- **Small and light:** only one language model is loaded at a time (~70 MB typical working set, ~95 MB peak observed; varies by language and platform), ~38–43 MB per language package on disk.
 - **Private:** local-only; the only network access is the one-time `curl` download of model files from the pinned tinyasr revision.
 - **Extensible:** explicit-language mode for any tinyasr language (95 codes in 37 packages). English is the default; add others in config.
 
